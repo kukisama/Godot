@@ -1,9 +1,11 @@
-extends Node3D
-## Pixel billboards standing on a real orthographic 3D stage.
+extends Node2D
+## Navigation stays on the original floor. Only the foot point is projected.
 
-const CAMERA_UP := Vector3(0.0, 0.70710678, -0.70710678)
-const SCREEN_CENTER := Vector2(800.0, 500.0)
-const PIXELS_PER_UNIT := 100.0
+const PixelDoll = preload("res://scripts/pixel_doll.gd")
+
+var doll: PixelDoll
+var projection := Transform2D.IDENTITY
+var _heading := Vector2.ZERO
 
 var actor_id: String = ""
 var ground_position := Vector2.ZERO
@@ -11,8 +13,8 @@ var facing: String = "down"
 var moving: bool = false
 var conversing: bool = false
 var is_player: bool = false
-var sprite: Sprite3D
-var shadow: Sprite3D
+var sprite: Sprite2D
+var shadow: Sprite2D
 var frames: Dictionary = {}
 var animation_clock: float = 0.0
 var idle_clock: float = 0.0
@@ -26,31 +28,19 @@ var current_frame: int = -1
 var current_direction: String = ""
 
 
-static func ground_to_world(point: Vector2) -> Vector3:
-	return Vector3((point.x - SCREEN_CENTER.x) / PIXELS_PER_UNIT, 0.0,
-		(point.y - SCREEN_CENTER.y) / (PIXELS_PER_UNIT * 0.70710678))
-
-
 func setup(id: String, player: bool = false) -> void:
 	actor_id = id
 	is_player = player
 	name = id.capitalize()
-	shadow = Sprite3D.new()
+	shadow = Sprite2D.new()
 	shadow.texture = _shadow_texture()
-	shadow.pixel_size = 0.0075
-	shadow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	shadow.shaded = false
-	shadow.position = CAMERA_UP * 0.02
-	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shadow.position.y = -2.0
+	shadow.z_index = -1
 	add_child(shadow)
-	sprite = Sprite3D.new()
-	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	sprite.shaded = false
-	sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sprite.pixel_size = 0.0115 if player else 0.0105
-	sprite.position = CAMERA_UP * (56.0 if player else 68.0) * sprite.pixel_size
+	sprite = Sprite2D.new()
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.scale = Vector2.ONE * (1.15 if player else 1.05)
+	_apply_lift()
 	add_child(sprite)
 	if player:
 		for direction: String in ["down", "left", "right", "up"]:
@@ -75,9 +65,37 @@ func setup(id: String, player: bool = false) -> void:
 	_update_frame()
 
 
+func set_projection(value: Transform2D) -> void:
+	projection = value
+	var stacked := value != Transform2D.IDENTITY
+	if stacked and doll == null:
+		doll = PixelDoll.new()
+		add_child(doll)
+		doll.setup(actor_id)
+	if doll != null:
+		doll.visible = stacked
+		doll.position.y = sprite.position.y + (56.0 if is_player else 68.0) * sprite.scale.y
+	sprite.visible = not stacked
+	scale = Vector2(0.78, 0.78) if stacked else Vector2.ONE
+	_refresh_tint()
+	set_ground_position(ground_position)
+	if not _heading.is_zero_approx():
+		_face(_heading)
+	_update_frame()
+
+
 func set_ground_position(point: Vector2) -> void:
 	ground_position = point
-	position = ground_to_world(point)
+	position = projection * point
+
+
+func _face(direction: Vector2) -> void:
+	_heading = direction
+	var screen := projection.basis_xform(direction)
+	if absf(screen.x) > absf(screen.y):
+		facing = "right" if screen.x > 0.0 else "left"
+	else:
+		facing = "down" if screen.y > 0.0 else "up"
 
 
 func set_motion(motion: Vector2, delta: float = 1.0 / 60.0) -> void:
@@ -89,10 +107,7 @@ func set_motion(motion: Vector2, delta: float = 1.0 / 60.0) -> void:
 		var speed: float = motion.length() / maxf(delta, 0.001)
 		var stride: float = 128.0 if is_player else 90.0
 		animation_rate = clampf(speed / stride * 8.0, 6.0, 24.0)
-		if absf(motion.x) > absf(motion.y):
-			facing = "right" if motion.x > 0.0 else "left"
-		else:
-			facing = "down" if motion.y > 0.0 else "up"
+		_face(motion)
 	if moving != was_moving:
 		animation_clock = 0.0
 	_update_frame()
@@ -105,10 +120,7 @@ func set_conversation(active: bool, look_at: Vector2 = Vector2.ZERO) -> void:
 	if active:
 		var direction: Vector2 = look_at - ground_position
 		if direction.length_squared() > 0.001:
-			if absf(direction.x) > absf(direction.y):
-				facing = "right" if direction.x > 0.0 else "left"
-			else:
-				facing = "down" if direction.y > 0.0 else "up"
+			_face(direction)
 	_update_frame()
 
 
@@ -125,6 +137,8 @@ func set_ambient_tint(value: Color) -> void:
 func _refresh_tint() -> void:
 	if sprite != null:
 		sprite.modulate = ambient_tint * (Color(1.12, 1.10, 1.0) if highlighted else Color.WHITE)
+		if doll != null:
+			doll.modulate = sprite.modulate
 
 
 func play_gesture(action: String, duration: float = 1.7) -> void:
@@ -144,14 +158,20 @@ func _process(delta: float) -> void:
 	gesture_time = maxf(0.0, gesture_time - delta)
 	_update_frame()
 	if sprite != null:
-		var lift: float = 0.6 * sin(idle_clock * 2.0)
+		var lift := 0.6 * sin(idle_clock * 2.0)
 		if moving:
 			lift = absf(sin(animation_clock * animation_rate * TAU / 8.0)) * 1.2
 		elif gesture_time > 0.0 and gesture == "celebrate" and actor_id in ["eve", "finn"]:
 			lift = maxf(0.0, sin(gesture_clock * PI / 0.8)) * (14.0 if actor_id == "finn" else 9.0)
-		sprite.position = CAMERA_UP * ((56.0 if is_player else 68.0) + lift) * sprite.pixel_size
-		shadow.scale = Vector3.ONE * (1.0 - maxf(0.0, lift) * 0.012)
-		shadow.modulate.a = 1.0 - maxf(0.0, lift) * 0.02
+		_apply_lift(lift)
+
+
+func _apply_lift(lift := 0.0) -> void:
+	sprite.position.y = -((56.0 if is_player else 68.0) + lift) * sprite.scale.y
+	if doll != null:
+		doll.position.y = -lift * sprite.scale.y
+	shadow.scale = Vector2.ONE * 0.75 * (1.0 - maxf(0.0, lift) * 0.012)
+	shadow.modulate.a = 1.0 - maxf(0.0, lift) * 0.02
 
 
 func _update_frame() -> void:
@@ -167,6 +187,9 @@ func _update_frame() -> void:
 		else:
 			var phase: float = fmod(idle_clock, 7.2)
 			frame = 0 if phase < 5.0 else (1 if phase < 5.18 else (2 if phase < 6.25 else 3))
+	if doll != null and doll.visible:
+		var looking := projection.basis_xform(_heading) if moving or is_player or conversing else Vector2.ZERO
+		doll.pose(looking, moving, direction, frame)
 	if current_frame != frame or current_direction != direction:
 		current_frame = frame
 		current_direction = direction

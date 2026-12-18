@@ -1,4 +1,4 @@
-extends Node3D
+extends Node2D
 
 const Actor = preload("res://scripts/actor.gd")
 const Navigation = preload("res://scripts/navigation.gd")
@@ -15,7 +15,7 @@ const AzureBridgeScript = preload("res://scripts/azure_bridge.gd")
 const SPEED := 224.0
 const INTERACT_DISTANCE := 130.0
 const SPAWN := Vector2(799, 817)
-const CAMERA_NORMAL := Vector3(0.0, 0.70710678, 0.70710678)
+const PixelInn = preload("res://scripts/pixel_inn.gd")
 
 var player: Actor
 var npcs: Dictionary = {}
@@ -26,9 +26,13 @@ var ui: InnUI
 var azure_session := AzureSession.new()
 var azure_panel: AzurePanel
 var azure_bridge: Node
-var camera: Camera3D
-var floor_image: Sprite3D
-var next_floor_image: Sprite3D
+var stage := Node2D.new()
+var painting := Node2D.new()
+var floor_image := Sprite2D.new()
+var next_floor_image := Sprite2D.new()
+var diorama: PixelInn
+var isometric := false
+var screen_to_floor := Transform2D.IDENTITY
 var atmosphere: Atmosphere
 var grade_material: ShaderMaterial
 var residents := Residents.new()
@@ -66,6 +70,7 @@ func _ready() -> void:
 	residents.chatter.connect(ui.show_chatter)
 	residents.chatter_cleared.connect(ui.clear_chatter)
 	ui.time_requested.connect(day_cycle.request_next)
+	ui.view_requested.connect(_toggle_view)
 	azure_bridge = AzureBridgeScript.new()
 	add_child(azure_bridge)
 	add_child(azure_session)
@@ -118,41 +123,28 @@ func _setup_input() -> void:
 
 
 func _setup_world() -> void:
-	camera = Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	camera.size = 10.0
-	camera.position = Vector3(0, 14, 14)
-	camera.rotation_degrees.x = -45.0
-	camera.near = 0.1
-	camera.far = 80.0
-	add_child(camera)
-	camera.current = true
+	get_viewport().disable_3d = true
+	painting.z_index = -2
+	add_child(painting)
 	for phase: String in DayCycle.PHASES:
 		_backgrounds.append(load("res://assets/world/inn_hall_%s.png" % phase))
-	floor_image = Sprite3D.new()
-	floor_image.name = "PaintedDioramaBackdrop"
-	floor_image.texture = _backgrounds[day_cycle.phase_index]
-	floor_image.pixel_size = 16.0 / float(floor_image.texture.get_width())
-	floor_image.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	floor_image.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	floor_image.shaded = false
-	floor_image.position = -CAMERA_NORMAL * 8.0
-	floor_image.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(floor_image)
-	next_floor_image = Sprite3D.new()
-	next_floor_image.name = "NextDaylightBackdrop"
-	next_floor_image.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	next_floor_image.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	next_floor_image.shaded = false
-	next_floor_image.position = -CAMERA_NORMAL * 7.99
-	next_floor_image.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(next_floor_image)
+	for layer: Sprite2D in [floor_image, next_floor_image]:
+		layer.centered = false
+		layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		painting.add_child(layer)
+	var ivy := Sprite2D.new()
+	ivy.texture = preload("res://assets/sprites/ivy.png")
+	ivy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ivy.position = Vector2(1550, 771)
+	ivy.scale = Vector2.ONE * 0.52
+	painting.add_child(ivy)
+	stage.y_sort_enabled = true
+	add_child(stage)
 	var positions: Array[Vector2] = []
 	for id: String in Catalog.IDS:
 		var npc: Dictionary = Catalog.get_npc(id)
 		var actor := Actor.new()
-		add_child(actor)
+		stage.add_child(actor)
 		actor.setup(id)
 		actor.set_ground_position(npc.position)
 		npcs[id] = actor
@@ -160,11 +152,9 @@ func _setup_world() -> void:
 	navigation.setup(positions)
 	residents.setup(npcs)
 	player = Actor.new()
-	add_child(player)
+	stage.add_child(player)
 	player.setup("traveler", true)
 	player.set_ground_position(SPAWN)
-	# Independent foreground plane: the generated ivy subtly frames the entry.
-	_add_prop("ivy", Vector2(1550, 771), 0.0052)
 	var effects_layer := CanvasLayer.new()
 	effects_layer.layer = 1
 	add_child(effects_layer)
@@ -188,12 +178,14 @@ func _update_daylight(delta: float) -> void:
 	if _backdrop_phase != day_cycle.phase_index:
 		_backdrop_phase = day_cycle.phase_index
 		floor_image.texture = _backgrounds[_backdrop_phase]
-		floor_image.pixel_size = 16.0 / float(floor_image.texture.get_width())
 		next_floor_image.texture = _backgrounds[day_cycle.next_index()]
-		next_floor_image.pixel_size = 16.0 / float(next_floor_image.texture.get_width())
+		for layer: Sprite2D in [floor_image, next_floor_image]:
+			layer.scale = Vector2(1600, 1000) / layer.texture.get_size()
 	next_floor_image.modulate.a = day_cycle.blend
 	next_floor_image.visible = day_cycle.blend > 0.001
 	var tint: Color = day_cycle.ambient_tint()
+	if isometric:
+		diorama.set_daylight(day_cycle)
 	player.set_ambient_tint(tint)
 	for id: String in npcs:
 		npcs[id].set_ambient_tint(tint)
@@ -210,17 +202,33 @@ func _sync_navigation() -> void:
 	navigation.set_npc_positions(positions)
 
 
-func _add_prop(id: String, point: Vector2, pixel_size: float) -> void:
-	var prop := Sprite3D.new()
-	prop.texture = load("res://assets/sprites/%s.png" % id)
-	prop.pixel_size = pixel_size
-	prop.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	prop.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	prop.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	prop.position = Actor.ground_to_world(point)
-	prop.shaded = false
-	prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(prop)
+func _toggle_view() -> void:
+	if dialogue.is_open or ui.modal.visible or ui.input_line.has_focus() or azure_panel.visible:
+		return
+	if diorama == null:
+		diorama = PixelInn.new()
+		stage.add_child(diorama)
+		diorama.setup(_backgrounds)
+	isometric = not isometric
+	painting.visible = not isometric
+	diorama.visible = isometric
+	var projection := PixelInn.PROJECTION if isometric else Transform2D.IDENTITY
+	screen_to_floor = projection.affine_inverse()
+	player.set_projection(projection)
+	for id: String in npcs:
+		npcs[id].set_projection(projection)
+	atmosphere.set_isometric(isometric)
+	ui.set_isometric(isometric)
+	_update_daylight(0.0)
+	_update_tags()
+	_write_qa_state()
+
+
+func _update_tags() -> void:
+	var tag_positions: Dictionary = {}
+	for id: String in npcs:
+		tag_positions[id] = npcs[id].position
+	ui.update_world_tags(tag_positions, nearest_npc)
 
 
 func _physics_process(delta: float) -> void:
@@ -238,6 +246,8 @@ func _physics_process(delta: float) -> void:
 			pending_npc = ""
 			_last_input = "keyboard_move"
 			var speed: float = SPEED * (1.5 if Input.is_action_pressed("inn_sprint") else 1.0)
+			if isometric:
+				axis = screen_to_floor.basis_xform(axis).normalized() * axis.length()
 			player.set_ground_position(navigation.slide_move(before, axis * speed * delta))
 		elif not route.is_empty():
 			_follow_route(delta)
@@ -259,10 +269,7 @@ func _physics_process(delta: float) -> void:
 		var reached: String = pending_npc
 		pending_npc = ""
 		_open_dialogue(reached)
-	var tag_positions: Dictionary = {}
-	for id: String in npcs:
-		tag_positions[id] = camera.unproject_position(npcs[id].position)
-	ui.update_world_tags(tag_positions, nearest_npc)
+	_update_tags()
 	_qa_accumulator += delta
 	if _qa_accumulator >= 0.25:
 		_qa_accumulator = 0.0
@@ -320,7 +327,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not npc.is_empty():
 			walk_to_npc(npc)
 		else:
-			walk_to(event.position)
+			walk_to(screen_to_floor * event.position)
 		get_viewport().set_input_as_handled()
 
 
@@ -357,6 +364,9 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.keycode == KEY_M and not ui.input_line.has_focus():
 		_toggle_audio()
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_V and not ui.input_line.has_focus() and not ui.modal.visible and not dialogue.is_open:
+		_toggle_view()
 		get_viewport().set_input_as_handled()
 	elif event.keycode == KEY_T and not ui.input_line.has_focus() and not ui.modal.visible and not dialogue.is_open:
 		day_cycle.request_next()
@@ -411,17 +421,19 @@ func walk_to_npc(id: String) -> void:
 
 
 func npc_at_screen(point: Vector2) -> String:
-	# Reverse draw order selects the closest sprite if hit rectangles overlap.
+	# The HUD is above the world; overlapping sprites are sorted by projected feet.
+	for id: String in npcs:
+		var tag: Panel = ui.world_labels[id]
+		if tag.visible and tag.get_global_rect().has_point(point):
+			return id
 	var selected: String = ""
 	var foremost: float = -INF
 	for id: String in npcs:
 		var actor: Actor = npcs[id]
-		var feet: Vector2 = camera.unproject_position(actor.position)
-		var sprite_hit := Rect2(feet + Vector2(-70, -153), Vector2(140, 175))
-		var label_hit := Rect2(feet + Vector2(-110, -210), Vector2(220, 61))
-		if (sprite_hit.has_point(point) or label_hit.has_point(point)) and feet.y > foremost:
+		var hit := Rect2(-54, -147, 108, 161) if isometric else Rect2(-70, -153, 140, 175)
+		if hit.has_point(actor.to_local(point)) and actor.position.y >= foremost:
 			selected = id
-			foremost = feet.y
+			foremost = actor.position.y
 	return selected
 
 
@@ -589,6 +601,7 @@ func _write_qa_state() -> void:
 		"audio_muted": sound.muted, "audio_suspended": sound.suspended,
 		"audio_cues": sound.played_counts, "last_audio_cue": sound.last_cue,
 		"fireplace_playing": sound.fireplace.playing,
+		"view": "pixel_diorama" if isometric else "painted",
 		"position": {"x": player.ground_position.x, "y": player.ground_position.y},
 		"facing": player.facing, "moving": player.moving, "footsteps": footsteps,
 		"residents": residents.snapshot(), "ambient_chatter_count": residents.chatter_count,

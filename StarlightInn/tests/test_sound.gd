@@ -73,6 +73,8 @@ func _run() -> void:
 	root.add_child(game)
 	# Disable BEFORE yielding: real port timers/Controls run, sound time never doubles.
 	game.set_physics_process(false)
+	# Spatial cue fixtures use fixed targets even when advancing the game clock.
+	game.residents.enabled = false
 	sound.set_process(false)
 	game.player.set_process(false)
 	for npc: Node in game.npcs.values():
@@ -432,7 +434,7 @@ func _test_spatial() -> void:
 	_fixture(Vector2(350, 610))
 	var nearby_fire: float = sound.fire_target_db
 	_check(sound.lute_pan.pan > 0.0, "reachable position left of bard pans him right", "> 0", sound.lute_pan.pan)
-	_fixture(Vector2(1160, 600))
+	_fixture(Vector2(1160, 680))
 	_check(sound.fire_target_db < nearby_fire, "real distant floor position attenuates hearth", "< " + str(nearby_fire), sound.fire_target_db)
 	_check(sound.lute_pan.pan < 0.0, "reachable position right of bard pans him left", "< 0", sound.lute_pan.pan)
 	_fixture(game.npcs["oren"].ground_position + Vector2(0, 95))
@@ -481,7 +483,7 @@ func _test_mute() -> void:
 	_expect_cues(start, [], "muted steps/open/lute/select/reply/close/modal never create cues")
 	_equal(sound._since_lute, lute_clock, "muted time does not accumulate overdue lute phrases")
 	_assert_stopped_voices("suppressed cues do not restart stopped players")
-	_fixture(Vector2(1160, 600))
+	_fixture(Vector2(1160, 680))
 	start = cues.size()
 	await _click_control(game.ui.audio_button, "restore audio Button")
 	_assert_mute(false, "audio Button restores")
@@ -512,7 +514,7 @@ func _test_focus() -> void:
 	_begin("focus")
 	_fixture(GameScript.SPAWN)
 	await _settle()
-	_click_at(game.camera.unproject_position(game.npcs["mira"].global_position) + Vector2(0, -70))
+	_click_at(game.npcs["mira"].global_position + Vector2(0, -70))
 	_check(not game.route.is_empty() and game.pending_npc == "mira", "focus fixture starts with real NPC-click route", "route to mira", [game.route, game.pending_npc])
 	_physical_key(KEY_D, true)
 	var start: int = cues.size()

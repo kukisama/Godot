@@ -78,11 +78,11 @@ func _run() -> void:
 	youth.set_conversation(false)
 	youth.play_gesture("celebrate", 1.7)
 	youth._process(0.4)
-	_check(youth.current_direction == "celebrate" and youth.sprite.position.length() > 68.0 * youth.sprite.pixel_size + 0.08,
+	_check(youth.current_direction == "celebrate" and -youth.sprite.position.y > 68.0 * youth.sprite.scale.y + 8.0,
 		"young resident's cheer actually lifts his body", youth.sprite.position)
 	game.npcs["oren"].play_gesture("celebrate", 1.7)
 	game.npcs["oren"]._process(0.4)
-	_check(game.npcs["oren"].sprite.position.length() < 70.0 * game.npcs["oren"].sprite.pixel_size,
+	_check(-game.npcs["oren"].sprite.position.y < 70.0 * game.npcs["oren"].sprite.scale.y,
 		"elder uses grounded stretch instead of young-person jump", game.npcs["oren"].sprite.position)
 	var cycle := Cycle.new()
 	cycle.advance(Cycle.HOLD_SECONDS + Cycle.FADE_SECONDS * 0.5)
@@ -104,6 +104,15 @@ func _run() -> void:
 		"HUD switch cross-fades actual painted background nodes", game.next_floor_image.modulate)
 	_check(game.atmosphere.daylight > 0.0 and game.player.ambient_tint != Color.WHITE,
 		"environment and player lighting follow the same clock", [game.atmosphere.daylight, game.player.ambient_tint])
+	game.ui.view_button.pressed.emit()
+	var dawn: Node2D = game.diorama.layers[0]
+	var night: Node2D = game.diorama.layers[3]
+	_check(dawn.visible and night.visible and dawn.z_index > night.z_index and absf(dawn.modulate.a - 0.5) < 0.001,
+		"switching mid-fade preserves night to dawn, drawn in the right order", game.day_cycle.snapshot())
+	game._update_daylight(1.6 + DT)
+	game.ui.view_button.pressed.emit()
+	_check(game.floor_image.texture.resource_path.ends_with("inn_hall_dawn.png") and not game.next_floor_image.visible,
+		"switching back keeps the new time of day", game.day_cycle.snapshot())
 	game.queue_free()
 	await process_frame
 	await process_frame
