@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+config/name="鲸背邮局 · 双航海域"
+run/main_scene="res://boat.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[display]
+window/size/viewport_width=400
+window/size/viewport_height=250
+window/size/window_width_override=1200
+window/size/window_height_override=750
+window/stretch/mode="viewport"
+window/stretch/scale_mode="integer"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.04, 0.55, 0.69, 1)
