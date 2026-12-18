@@ -1,0 +1,12 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://sprite_stack_definition.gd" id="1"]
+[ext_resource type="Texture2D" path="res://art/boat_stack.png" id="2"]
+
+[resource]
+script = ExtResource("1")
+atlas = ExtResource("2")
+slice_size = Vector2i(80, 48)
+slice_count = 30
+layer_spacing = 1.125
+pivot = Vector2(40, 24)

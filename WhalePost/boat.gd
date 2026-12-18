@@ -2,6 +2,21 @@ extends "res://vessel.gd"
 
 const BOAT := preload("res://art/boat.png")
 const HEIGHTS := [4, 12, 16, 19, 29, 33]
+const SpriteStack2D := preload("res://sprite_stack_2d.gd")
+const STACK := preload("res://art/boat_stack.tres")
+# Matching mounts on the two hulls, from keel to roof.
+const STACK_LEVELS := [3, 11, 14, 17, 26, 29]
+const CABIN_START := STACK_LEVELS[2] + 1
+const FUNNEL_TOP := 24
+const OPEN_STEP := Vector2(1, -6)
+
+var pure_stack := false
+var stack := SpriteStack2D.new(STACK)
+
+
+func toggle_stack() -> void:
+	pure_stack = not pure_stack
+	queue_redraw()
 
 
 func _plane() -> Transform2D:
@@ -10,14 +25,32 @@ func _plane() -> Transform2D:
 	var tilt := 0.055 * turn + 0.036 * sin(clock * 3)
 	forward.y = forward.y * SQUASH + 0.025 * sin(clock * 2)
 	right.y = right.y * SQUASH + tilt
-	var scale_2d := Vector2.ONE.lerp(Vector2(0.82, 0.23), gap)
+	var open_scale := Vector2(0.82, 0.23)
+	if pure_stack:
+		# Fit the rotated cross-section between adjacent rows, even when turning end-on.
+		var projected_height := absf(forward.y) * STACK.slice_size.x + absf(right.y) * STACK.slice_size.y
+		open_scale.y = -OPEN_STEP.y / projected_height
+	var scale_2d := Vector2.ONE.lerp(open_scale, gap)
 	return Transform2D(forward * scale_2d, right * scale_2d, center)
 
 
+func _lean() -> Vector2:
+	return Vector2(-sin(angle), cos(angle) * SQUASH) * sway
+
+
+func _pose_stack() -> void:
+	var plane := _plane()
+	var roof := STACK.slice_count - 1
+	plane.origin = center.lerp((-OPEN_STEP * roof * 0.5).round(), gap)
+	var drift := _lean() * 3.0 / roof
+	stack.set_pose(plane, drift, OPEN_STEP, gap)
+
+
 func _anchor(x: float, y: float, layer: int) -> Vector2:
+	if pure_stack:
+		return stack.anchor(STACK_LEVELS[layer], Vector2(x, y))
 	var p := _plane() * Vector2(x, y)
-	var lean := Vector2(-sin(angle), cos(angle) * SQUASH) * sway
-	var offset := lean * maxf(0, layer - 2) - Vector2(0, HEIGHTS[layer])
+	var offset := _lean() * maxf(0, layer - 2) - Vector2(0, HEIGHTS[layer])
 	var opened := Vector2(4 * layer - 10, 30 - 17 * layer)
 	return (p + offset.lerp(opened, gap)).round()
 
@@ -58,11 +91,14 @@ func _windows(normal: Vector2, offset: float, spacing: float) -> void:
 
 
 func _cabin() -> void:
-	_slab(3, -3)
-	_slab(4, -3)
-	_windows(Vector2.DOWN, 10, 6)
-	_windows(Vector2.RIGHT, 13, 4)
-	_slab(5, -3)
+	if pure_stack:
+		stack.draw_layers(self, CABIN_START, STACK.slice_count)
+	else:
+		_slab(3, -3)
+		_slab(4, -3)
+		_windows(Vector2.DOWN, 10, 6)
+		_windows(Vector2.RIGHT, 13, 4)
+		_slab(5, -3)
 	var p := _anchor(-3, 0, 5)
 	_box(p + Vector2(-6, -4), 2, 6, INK)
 	_box(p + Vector2(4, -4), 2, 6, INK)
@@ -80,10 +116,12 @@ func _cat() -> void:
 
 
 func _mast() -> void:
-	var p := _anchor(-25, 0, 2).lerp(Vector2(52, -5), gap)
-	_box(p - Vector2(5, 9), 11, 11, INK)
-	_box(p - Vector2(4, 7), 9, 7, CREAM)
-	_box(p - Vector2(5, 10), 11, 3, Color("f64338"))
+	var mount := stack.anchor(FUNNEL_TOP, Vector2(-25, 0)) + Vector2(0, 10) if pure_stack else _anchor(-25, 0, 2)
+	var p := mount.lerp(Vector2(52, -5), gap)
+	if not pure_stack:
+		_box(p - Vector2(5, 9), 11, 11, INK)
+		_box(p - Vector2(4, 7), 9, 7, CREAM)
+		_box(p - Vector2(5, 10), 11, 3, Color("f64338"))
 	var top := p + Vector2(roundf(-sway * 2), -22)
 	draw_line(p - Vector2(0, 10), top, INK, 3)
 	draw_line(p - Vector2(0, 10), top, SUN, 1)
@@ -96,7 +134,7 @@ func _mast() -> void:
 
 
 func _waterline() -> void:
-	var shadow := center.lerp(Vector2(-10, 33), gap)
+	var shadow := stack.anchor(0) if pure_stack else center.lerp(Vector2(-10, 33), gap)
 	_stamp(1, 0, shadow + Vector2(1, 2), Color(1, 1, 1, 0.43))
 	if gap > 0.15:
 		return
@@ -113,9 +151,14 @@ func _waterline() -> void:
 
 func _draw() -> void:
 	_draw_wake()
+	if pure_stack:
+		_pose_stack()
 	_waterline()
-	for i in 3:
-		_slab(i, 0)
+	if pure_stack:
+		stack.draw_layers(self, 0, CABIN_START)
+	else:
+		for i in 3:
+			_slab(i, 0)
 	if sin(angle) > 0:
 		_mast()
 		_cabin()

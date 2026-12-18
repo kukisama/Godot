@@ -12,6 +12,7 @@ func _run() -> void:
 	root.add_child(ocean)
 	ocean.set_process(false)
 	_test_helm(ocean)
+	_test_stack_toggle(ocean)
 	_test_edges(ocean)
 	var boat = ocean.boat
 	boat.at = Vector2(0, 5) * boat.CELL
@@ -77,6 +78,59 @@ func _test_helm(ocean) -> void:
 		ocean.advance(1.0 / 60, Vector2.ZERO)
 	assert(ocean.boat.stopped and ocean.boat.speed == 0)
 	print("HELM_OK: diagonal, smooth turn, switch, independent positions, follow, release")
+
+
+func _mouse_button(point: Vector2, pressed: bool) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = point
+	click.pressed = pressed
+	root.push_input(click, true)
+
+
+func _test_stack_toggle(ocean) -> void:
+	var boat = ocean.boat
+	assert(not boat.pure_stack)
+	var water: Vector2 = ocean.project(boat.at + Vector2(0, 6) * boat.CELL)
+	_mouse_button(water, true)
+	_mouse_button(water, false)
+	for i in 12:
+		ocean.advance(1.0 / 60, Vector2.ZERO)
+	var route: Array = boat.route.duplicate()
+	var motion := [boat.at, boat.angle, boat.speed, boat.sway, ocean.camera]
+	assert(not route.is_empty() and not boat.stopped)
+	var button: Vector2 = ocean.get_node("HUD/BoatMode").get_rect().get_center()
+	_mouse_button(button, true)
+	assert(not ocean.dragging)
+	_mouse_button(button, false)
+	assert(boat.pure_stack and ocean.active == boat and boat.route == route)
+	assert(motion == [boat.at, boat.angle, boat.speed, boat.sway, ocean.camera])
+	boat.expanded = true
+	for i in 30:
+		ocean.advance(1.0 / 60, Vector2.ZERO)
+	boat._pose_stack()
+	var previous: Vector2 = boat.stack.anchor(0)
+	for i in range(1, boat.STACK.slice_count):
+		var current: Vector2 = boat.stack.anchor(i)
+		assert(current.y < previous.y - 1 and current == current.round())
+		previous = current
+	var key := InputEventKey.new()
+	key.keycode = KEY_B
+	key.pressed = true
+	root.push_input(key, true)
+	assert(not boat.pure_stack and boat.expanded and boat.gap == 1.0)
+	key.echo = true
+	root.push_input(key, true)
+	assert(not boat.pure_stack)
+	var drag := InputEventMouseMotion.new()
+	drag.position = button
+	drag.relative = button - ocean.FOCUS
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	_mouse_button(ocean.FOCUS, true)
+	root.push_input(drag, true)
+	_mouse_button(button, false)
+	assert(boat.inspection and not ocean.dragging and not boat.pure_stack)
+	print("STACK_OK: HUD hit, uninterrupted course, separated slices, hotkey, key repeat, orbit across HUD")
 
 
 func _test_edges(ocean) -> void:

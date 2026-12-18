@@ -1,11 +1,12 @@
 extends "res://pixels.gd"
 
 const Vessel := preload("res://vessel.gd")
+const Boat := preload("res://boat.gd")
 const VIEW := Vector2(400, 250)
 const FOCUS := Vector2(200, 133)
 const EDGE := Vector2(Vessel.HALF_MAP) * Vessel.CELL
 
-@onready var boat: Vessel = $Boat
+@onready var boat: Boat = $Boat
 @onready var whale: Vessel = $Whale
 var active: Vessel
 var camera := Vector2.ZERO
@@ -57,21 +58,28 @@ func _unhandled_input(event: InputEvent) -> void:
 					active._resume()
 				else:
 					active.park()
+			KEY_B:
+				boat.toggle_stack()
 			KEY_E:
 				active.expanded = not active.expanded
 			KEY_R:
 				active.expanded = false
 				active._resume()
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			dragging = true
-			grabbed = 0.0
-		elif dragging:
-			dragging = false
-			if grabbed < 2 and not active.expanded:
-				var goal: Vector2 = camera + (event.position - FOCUS) / PROJECTION
-				active._sail_to(Vector2i((goal / Vessel.CELL).round()), true)
-	elif event is InputEventMouseMotion and dragging:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		dragging = true
+		grabbed = 0.0
+
+
+func _input(event: InputEvent) -> void:
+	# Only a press on water starts a gesture. Keep tracking it across the HUD button.
+	if not dragging:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		dragging = false
+		if grabbed < 2 and not active.expanded:
+			var goal: Vector2 = camera + (event.position - FOCUS) / PROJECTION
+			active._sail_to(Vector2i((goal / Vessel.CELL).round()), true)
+	elif event is InputEventMouseMotion:
 		grabbed += absf(event.relative.x)
 		if grabbed >= 2:
 			if not active.inspection:
