@@ -78,7 +78,7 @@ func wait_ready() -> void:
 		await create_timer(0.01).timeout
 
 func diagnostic_cases() -> void:
-	for mode: String in ["hresult", "provider", "missing", "boot"]:
+	for mode: String in ["hresult", "provider", "missing", "boot", "broker", "tenant"]:
 		replies.clear()
 		bridge = Bridge.new()
 		bridge.Reply.connect(func(json: String) -> void:
@@ -99,13 +99,17 @@ func diagnostic_cases() -> void:
 			bridge.Request("diag-login", "login", "{}")
 			await wait_reply("diag-login")
 			var reply: Dictionary = replies["diag-login"]
-			check(not reply.ok and reply.code == ("WAM_PROVIDER_MISSING" if mode == "missing" else "AUTH_NATIVE_FAILED"), mode + " exact safe error over actual pipe")
+			var expected: String = {"missing": "WAM_PROVIDER_MISSING", "tenant": "TENANT_UNAVAILABLE"}.get(mode, "AUTH_NATIVE_FAILED")
+			check(not reply.ok and reply.code == expected, mode + " exact safe error over actual pipe")
 			check(reply.diagnostic.stage == ("find_provider" if mode == "missing" else "request_token"), mode + " exact phase")
 			check(reply.diagnostic.hresult == ("0x80004005" if mode == "hresult" else "0x00000000"), mode + " exact HRESULT")
 			check(not JSON.stringify(reply).contains("CANARY") and not JSON.stringify(reply).contains("username@example.invalid"), mode + " WinRT sensitive text absent in pipe DTO")
 			check(bridge._context.account.is_empty() and bridge._pending.is_empty(), mode + " disconnected unlocked after error")
 			if mode == "provider":
 				check(reply.diagnostic.provider_error == 0xCAA20008 and "0xCAA20008" in reply.message, "numeric provider error intact")
+			if mode in ["broker", "tenant"]:
+				check("0xCAA20004" in reply.message and "组织入口" in reply.message, "broker error offers explicit recovery")
+				check(("AADSTS5000224" in reply.message) == (mode == "tenant"), "only a confirmed Entra failure names the unavailable tenant code")
 		bridge.queue_free()
 		await process_frame
 		await create_timer(0.25).timeout

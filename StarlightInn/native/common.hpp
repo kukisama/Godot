@@ -26,7 +26,7 @@ struct Error { std::string code; explicit Error(std::string c) : code(std::move(
 // Only enum stages and numeric codes may cross the authentication boundary.
 // Never retain hresult_error.message(), ProviderError.ErrorMessage or properties.
 enum class NativeStage { WinrtInit, WamFactory, FindProvider, CreateRequest, ParentWindow, RequestToken, SilentToken, ValidateResponse, FindAccount, SignOut, InvalidateCache, HelperBoot };
-enum class NativeKind { Failed, ProviderMissing, WindowRequired, HelperBoot };
+enum class NativeKind { Failed, ProviderMissing, WindowRequired, HelperBoot, TenantUnavailable };
 struct NativeFailure {
     NativeStage stage; uint32_t hresult;
     std::optional<uint32_t> provider_error;
@@ -42,7 +42,7 @@ template<class F> decltype(auto) native_call(NativeStage stage,F&& f){
         throw NativeFailure{stage,static_cast<uint32_t>(e.code().value),{}};
     }
 }
-void check_wam_status(uint32_t,std::optional<uint32_t>);
+void check_wam_status(uint32_t,std::optional<uint32_t>,NativeStage = NativeStage::RequestToken,std::wstring_view = {});
 inline void require(bool ok, const char* code) { if (!ok) throw Error(code); }
 inline std::wstring wide(std::string_view s) { return std::wstring(winrt::to_hstring(s)); }
 inline std::string utf(winrt::hstring const& s) { return winrt::to_string(s); }

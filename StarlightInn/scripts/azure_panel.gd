@@ -125,6 +125,9 @@ func _registration() -> void:
 	content.add_child(row)
 	button(row, "登录 / 继续授权（WAM 首选）", func() -> void: session.request("login", {"browser": false, "select_account": false}), session.busy and not session.restoring)
 	button(row, "换账户（明确选择）", func() -> void: session.request("login", {"browser": false, "select_account": true}), session.busy and not session.restoring)
+	if not session.connected() and not str(session.settings.get("client_id", "")).is_empty() and session.settings.get("initial_tenant", "organizations") != "organizations":
+		var org := button(row, "用组织入口登录（多租户）", _login_organizations, session.busy and not session.restoring)
+		org.tooltip_text = "使用已保存的 ClientId 和 organizations 入口选择工作或学校账户，不改写初始目录。仅适用于支持多租户的应用。"
 	text("仅使用原生 Windows WAM；此版本不提供浏览器备用，也不监听 localhost。")
 	button(row, "取消登录", session.close_view, not session.busy)
 	button(content, "注销本应用（不会退出 Windows / 撤销云操作）", func() -> void: session.request("logout"), (session.busy and not session.restoring) or not (session.connected() or session.restoring or session.preferences.get("has_identity", false)))
@@ -141,6 +144,16 @@ func _registration() -> void:
 	for sub: Dictionary in session.subscriptions:
 		var id: String = sub.id
 		button(content, "选择订阅：%s · %s" % [sub.name, id], func() -> void: session.request("select_subscription", {"id": id}), session.busy)
+
+
+func _login_organizations() -> void:
+	if session.connected():
+		return
+	if client_edit.text.strip_edges() != session.settings.client_id or tenant_edit.text.strip_edges() != session.settings.initial_tenant:
+		session.message = "有未保存的配置。请先保存或还原，避免使用错误的应用登录。"
+		refresh()
+		return
+	session.request("login", {"browser": false, "tenant": "organizations", "select_account": true})
 
 
 func _ledger() -> void:
