@@ -55,6 +55,26 @@ int main(){winrt::init_apartment(winrt::apartment_type::multi_threaded);
         else check(boolean(r,"ok"),"success and account switch accepted by status guard");
     }
     for(auto code:{"INVALID_IDENTITY","TENANT_UNVERIFIED","SCOPE_UNVERIFIED","ACCOUNT_CHANGED"}){Suite s;s.core.configure({sub,"organizations"});s.identity.on_login=[code](Cancel const&){native_call(NativeStage::ValidateResponse,[&]{throw Error(code);});};auto r=s.call("login");check(text(r,"code")==code&&!r.HasKey(L"diagnostic"),"identity rejection never reclassified as native exception");}
+    {
+        Suite s;s.core.configure({sub,other});
+        s.identity.on_login=[](Cancel const&){check_wam_status(static_cast<uint32_t>(Status::UserInteractionRequired),0xcaa20002u,NativeStage::SilentToken,L"interaction_required: AADSTS5000224: CANARY_PRIVATE");};
+        auto r=s.call("login");
+        check(text(r,"code")=="TENANT_UNAVAILABLE"&&text(object(r,"diagnostic"),"stage")=="silent_token","Entra tenant failure classified at the real stage");
+        check(encode(r).find("CANARY")==std::string::npos&&s.identity.calls==1&&s.identity.requested_tenant==other,"no raw provider text or automatic retry");
+        s.identity.on_login=[](Cancel const&){check_wam_status(static_cast<uint32_t>(Status::ProviderError),0xcaa20004u,NativeStage::RequestToken,L"AADSTS50002240: unrelated");};
+        check(text(s.call("login"),"code")=="AUTH_NATIVE_FAILED","broker code and a longer Entra code do not prove a disabled directory");
+        s.identity.on_login={};
+        auto picker=args({{"tenant","organizations"}});
+        check(text(s.call("login",picker),"code")=="INVALID_TENANT","no silent change of configured entry");
+        put(picker,"select_account",true);
+        auto unknown=args({{"tenant",tenant.c_str()}});put(unknown,"select_account",true);
+        check(text(s.call("login",unknown),"code")=="INVALID_TENANT"&&s.identity.calls==2,"picker cannot request an unlisted tenant id");
+        check(boolean(s.call("login",picker),"ok")&&s.identity.requested_tenant=="organizations"&&s.identity.account_picker,"explicit organization picker reaches WAM");
+        check(text(s.core.configuration(),"initial_tenant")==other&&s.profiles.value.initial==other&&s.profiles.value.tenant==tenant,"keep configured entry separate from authenticated tenant");
+        check(text(s.core.current(),"subscription_id").empty()&&s.http.gets==0&&s.http.posts==0,"no implicit subscription or ARM requests");
+        check(text(s.call("login",picker),"code")=="INVALID_TENANT","organization recovery only while disconnected");
+        check(boolean(s.call("login"),"ok")&&s.identity.requested_tenant==tenant&&!s.identity.account_picker,"continued authorization stays on verified directory");
+    }
     for(auto s:{"","bad","00000000-0000-0000-0000-000000000000","11111111-1111-1111-1111-11111111111Z","{11111111-1111-1111-1111-111111111111}"})check(!guid(s),"reject invalid GUID");check(guid(sub),"accept GUID");
     for(auto s:{"{\"x\":1,\"x\":2}","{\"x\":1,\"\\u0078\":2}","{\"a\":{\"x\":1,\"x\":2}}","[]","null","{} trailing","{","{\"x\":nan}"})reject([&]{parse(s);},"strict JSON rejects");
     check(text(parse("{\"text\":\"中文😀\\n逃逸\"}"),"text")=="中文😀\n逃逸","UTF8 roundtrip");reject([]{keys(parse("{\"token\":\"fake\"}"),{"id"});},"no extra token field");

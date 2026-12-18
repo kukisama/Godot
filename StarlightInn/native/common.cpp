@@ -19,11 +19,13 @@ const char* NativeFailure::code()const{
     if(kind==NativeKind::ProviderMissing)return "WAM_PROVIDER_MISSING";
     if(kind==NativeKind::WindowRequired)return "WAM_WINDOW_REQUIRED";
     if(kind==NativeKind::HelperBoot)return "HELPER_BOOT_FAILED";
+    if(kind==NativeKind::TenantUnavailable)return "TENANT_UNAVAILABLE";
     return "AUTH_NATIVE_FAILED";
 }
 std::string NativeFailure::message()const{
     std::string prefix=kind==NativeKind::ProviderMissing?"本账户的 Entra broker provider 不可用；先检查组件状态，不自动安装。":
         (kind==NativeKind::WindowRequired?"父窗口校验失败，未发起 WAM 请求。":"原生认证/初始化未完成；未输出原始异常或凭据。");
+    if(kind==NativeKind::TenantUnavailable)prefix="AADSTS5000224：微软报告目标目录或资源不可用，请联系目录管理员或微软支持。";
     return prefix+" 阶段: "+native_stage(stage)+"; HRESULT: "+hex_code(hresult)+
         (provider_error?"; ProviderError: "+std::to_string(*provider_error)+" ("+hex_code(*provider_error)+")":"");
 }

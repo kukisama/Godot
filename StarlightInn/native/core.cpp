@@ -48,8 +48,15 @@ void Core::save(Profile const& p){profiles.save(p);profile=p;}
 void Core::remember(){if(!lease)return;Profile p{profile.auto_login,settings.client,settings.initial,lease->account_id,lease->provider,lease->username,lease->tenant,text(context,"subscription_id"),text(context,"subscription_name")};save(p);}
 J Core::login(J const& args,HWND hwnd,std::optional<unsigned long> expected){
     keys(args,{"browser","select_account","tenant"});require(!boolean(args,"browser"),"BROWSER_DISABLED");Settings config;std::shared_ptr<Lease> old;std::string tenant;bool select;unsigned long serial;Cancel c;
-    {std::lock_guard lock(mutex);require(!expected||*expected==auth_generation,"CANCELLED_OR_TIMEOUT");require(!lifetime->load(),"CANCELLED_OR_TIMEOUT");require(!auth_busy,"LOGIN_BUSY");settings.validate();config=settings;old=lease;select=boolean(args,"select_account")||!old;tenant=text(args,"tenant",config.initial);if(tenant.empty())tenant=config.initial;
-        require(tenant==config.initial||eq(tenant,text(context,"tenant_id"))||tenants.count(lower(tenant)),"INVALID_TENANT");require(tenant=="organizations"||guid(tenant),"INVALID_TENANT");auth=std::make_shared<std::atomic_bool>(false);c.flag=auth;c.lifetime=lifetime;c.deadline=Clock::now()+std::chrono::minutes(3);serial=++auth_generation;auth_busy=true;subs.clear();advance(text(context,"account"),text(context,"tenant_id"),text(context,"tenant_name"),"","");}
+    {std::lock_guard lock(mutex);require(!expected||*expected==auth_generation,"CANCELLED_OR_TIMEOUT");require(!lifetime->load(),"CANCELLED_OR_TIMEOUT");require(!auth_busy,"LOGIN_BUSY");settings.validate();config=settings;old=lease;
+        const bool choose=boolean(args,"select_account");
+        select=choose||!old;
+        tenant=text(args,"tenant");
+        if(tenant.empty())tenant=select?config.initial:old->tenant;
+        // Only an explicit disconnected account picker can use the organization entry.
+        const bool org_picker=!old&&choose&&tenant=="organizations";
+        require(org_picker||tenant==config.initial||eq(tenant,text(context,"tenant_id"))||tenants.count(lower(tenant)),"INVALID_TENANT");
+        require(tenant=="organizations"||guid(tenant),"INVALID_TENANT");auth=std::make_shared<std::atomic_bool>(false);c.flag=auth;c.lifetime=lifetime;c.deadline=Clock::now()+std::chrono::minutes(3);serial=++auth_generation;auth_busy=true;subs.clear();advance(text(context,"account"),text(context,"tenant_id"),text(context,"tenant_name"),"","");}
     try{auto result=identity.login(config,tenant,old,select,hwnd,c);c.check();Profile checkp{profile.auto_login,config.client,config.initial,result->account_id,result->provider,result->username,result->tenant,"",""};checkp.validate();require(eq(result->client,config.client)&&(!old||select||result->account_id==old->account_id),"ACCOUNT_CHANGED");
         std::lock_guard lock(mutex);require(serial==auth_generation,"CANCELLED_OR_TIMEOUT");lease=result;if(select)tenants.clear();advance(result->username,result->tenant,result->tenant,"","");remember();auth_busy=false;notice="已记住原生 WAM 明确账户；组织要求时需手动重新验证。";return parse(encode(context));
     }catch(...){std::lock_guard lock(mutex);auth_busy=false;throw;}

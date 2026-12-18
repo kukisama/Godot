@@ -7,12 +7,17 @@
 namespace inn {
 using namespace winrt::Windows::Security::Authentication::Web::Core;
 using namespace winrt::Windows::Security::Credentials;
-void check_wam_status(uint32_t status,std::optional<uint32_t> error){
+void check_wam_status(uint32_t status,std::optional<uint32_t> error,NativeStage stage,std::wstring_view detail){
     auto s=static_cast<WebTokenRequestStatus>(status);
     require(s!=WebTokenRequestStatus::UserCancel,"CANCELLED_OR_TIMEOUT");
+    if(s==WebTokenRequestStatus::Success||s==WebTokenRequestStatus::AccountSwitch)return;
+    // A broker error alone is ambiguous. Only classify the exact Entra code;
+    // the provider's text never leaves this call or enters the reply.
+    static const std::wregex marker(LR"(\bAADSTS5000224\b)");
+    if(!detail.empty()&&std::regex_search(detail.begin(),detail.end(),marker))
+        throw NativeFailure{stage,0,error,NativeKind::TenantUnavailable};
     require(s!=WebTokenRequestStatus::UserInteractionRequired,"INTERACTION_REQUIRED");
-    if(s!=WebTokenRequestStatus::Success&&s!=WebTokenRequestStatus::AccountSwitch)
-        throw NativeFailure{NativeStage::RequestToken,0,error};
+    throw NativeFailure{stage,0,error};
 }
 namespace {
 template<class Op> auto await(Op const& op,Cancel const& c){
@@ -33,12 +38,14 @@ WebTokenRequest request(WebAccountProvider const& provider,Settings const& s,std
     return r;});
 }
 WebAccountProvider provider(Cancel const& c){return native_call(NativeStage::FindProvider,[&]{auto p=await(WebAuthenticationCoreManager::FindAccountProviderAsync(L"https://login.microsoft.com",L"organizations"),c);if(!p)throw NativeFailure{NativeStage::FindProvider,0,{},NativeKind::ProviderMissing};return p;});}
-WebTokenResponse checked(WebTokenRequestResult const& result,std::string const& expected,std::string const& account){
+WebTokenResponse checked(WebTokenRequestResult const& result,std::string const& expected,std::string const& account,NativeStage stage){
     return native_call(NativeStage::ValidateResponse,[&]{
     auto status=result.ResponseStatus();
-    std::optional<uint32_t> error;
-    if(status!=WebTokenRequestStatus::Success&&status!=WebTokenRequestStatus::AccountSwitch){auto e=result.ResponseError();if(e)error=e.ErrorCode();}
-    check_wam_status(static_cast<uint32_t>(status),error);
+    if(status!=WebTokenRequestStatus::Success&&status!=WebTokenRequestStatus::AccountSwitch){
+        auto e=result.ResponseError();
+        if(e)check_wam_status(static_cast<uint32_t>(status),e.ErrorCode(),stage,e.ErrorMessage());
+        else check_wam_status(static_cast<uint32_t>(status),{},stage);
+    }
     require(result.ResponseData().Size()==1,"INVALID_IDENTITY");auto r=result.ResponseData().GetAt(0);
     require(static_cast<bool>(r.WebAccount())&&r.WebAccount().WebAccountProvider().Id()==L"https://login.microsoft.com"&&!r.WebAccount().Id().empty(),"INVALID_IDENTITY");
     require(account.empty()||utf(r.WebAccount().Id())==account,"ACCOUNT_CHANGED");
@@ -57,7 +64,7 @@ struct WamLease:Lease {
         if(force&&cached)native_call(NativeStage::InvalidateCache,[&]{await(cached.InvalidateCacheAsync(),c);});
         Settings s{client,"organizations"};auto r=request(selected.WebAccountProvider(),s,tenant,false);
         auto result=native_call(NativeStage::SilentToken,[&]{return await(WebAuthenticationCoreManager::GetTokenSilentlyAsync(r,selected),c);});
-        auto response=checked(result,tenant,account_id);cached=result;return Secret(utf(response.Token()));
+        auto response=checked(result,tenant,account_id,NativeStage::SilentToken);cached=result;return Secret(utf(response.Token()));
     }
 };
 }
@@ -70,19 +77,19 @@ std::shared_ptr<Lease> NativeIdentity::login(Settings const& s,std::string const
     auto interop=native_call(NativeStage::WamFactory,[]{return winrt::get_activation_factory<WebAuthenticationCoreManager>().as<IWebAuthenticationCoreManagerInterop>();});
     auto old=std::dynamic_pointer_cast<WamLease>(previous);
     if(!select&&old){
-        try {auto result=native_call(NativeStage::SilentToken,[&]{return await(WebAuthenticationCoreManager::GetTokenSilentlyAsync(r,old->selected),c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,tenant,old->account_id),s.client,result);});}
+        try {auto result=native_call(NativeStage::SilentToken,[&]{return await(WebAuthenticationCoreManager::GetTokenSilentlyAsync(r,old->selected),c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,tenant,old->account_id,NativeStage::SilentToken),s.client,result);});}
         catch(Error const& e){if(e.code!="INTERACTION_REQUIRED")throw;}
         native_call(NativeStage::RequestToken,[&]{winrt::check_hresult(interop->RequestTokenWithWebAccountForWindowAsync(hwnd,reinterpret_cast<IInspectable*>(winrt::get_abi(r)),reinterpret_cast<IInspectable*>(winrt::get_abi(old->selected)),winrt::guid_of<decltype(op)>(),winrt::put_abi(op)));});
     }else {
         // No selected account: explicit user-driven request, never system default.
         native_call(NativeStage::RequestToken,[&]{winrt::check_hresult(interop->RequestTokenForWindowAsync(hwnd,reinterpret_cast<IInspectable*>(winrt::get_abi(r)),winrt::guid_of<decltype(op)>(),winrt::put_abi(op)));});
     }
-    auto result=native_call(NativeStage::RequestToken,[&]{return await(op,c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,tenant,(!select&&old)?old->account_id:""),s.client,result);});
+    auto result=native_call(NativeStage::RequestToken,[&]{return await(op,c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,tenant,(!select&&old)?old->account_id:"",NativeStage::RequestToken),s.client,result);});
 }
 std::shared_ptr<Lease> NativeIdentity::restore(Settings const& s,Profile const& saved,Cancel const& c){
     saved.match(s);verify_factory();auto p=provider(c);auto a=native_call(NativeStage::FindAccount,[&]{return await(WebAuthenticationCoreManager::FindAccountAsync(p,winrt::to_hstring(saved.account_id)),c);});
     require(static_cast<bool>(a)&&utf(a.Id())==saved.account_id,"CACHE_MISSING");auto r=request(p,s,saved.tenant,false);
-    auto result=native_call(NativeStage::SilentToken,[&]{return await(WebAuthenticationCoreManager::GetTokenSilentlyAsync(r,a),c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,saved.tenant,saved.account_id),s.client,result);});
+    auto result=native_call(NativeStage::SilentToken,[&]{return await(WebAuthenticationCoreManager::GetTokenSilentlyAsync(r,a),c);});return native_call(NativeStage::ValidateResponse,[&]{return std::make_shared<WamLease>(checked(result,saved.tenant,saved.account_id,NativeStage::SilentToken),s.client,result);});
 }
 void NativeIdentity::logout(Profile const& saved,Cancel const& c){
     if(saved.account_id.empty())return;saved.validate();auto p=provider(c);auto a=native_call(NativeStage::FindAccount,[&]{return await(WebAuthenticationCoreManager::FindAccountAsync(p,winrt::to_hstring(saved.account_id)),c);});

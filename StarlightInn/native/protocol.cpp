@@ -70,10 +70,12 @@ int pipe_main(){
                 if(action=="fixture_hang")continue;
                 if(action=="fixture_boot_fault")throw NativeFailure{NativeStage::WinrtInit,static_cast<uint32_t>(E_FAIL),{},NativeKind::HelperBoot};
                 if(action=="fixture_auth_fault"){
-                    auto mode=text(object(packet,"args"),"mode");require(mode=="hresult"||mode=="provider"||mode=="missing","INVALID_ARGUMENTS");
+                    auto mode=text(object(packet,"args"),"mode");require(mode=="hresult"||mode=="provider"||mode=="missing"||mode=="tenant"||mode=="broker","INVALID_ARGUMENTS");
                     identity.on_login=[mode](Cancel const&){
                         if(mode=="missing")throw NativeFailure{NativeStage::FindProvider,0,{},NativeKind::ProviderMissing};
                         if(mode=="provider")throw NativeFailure{NativeStage::RequestToken,0,0xcaa20008u};
+                        if(mode=="tenant")throw NativeFailure{NativeStage::RequestToken,0,0xcaa20004u,NativeKind::TenantUnavailable};
+                        if(mode=="broker")throw NativeFailure{NativeStage::RequestToken,0,0xcaa20004u};
                         native_call(NativeStage::RequestToken,[]{throw winrt::hresult_error(E_FAIL,L"CANARY_SECRET_TOKEN username@example.invalid client-guid response-body");});
                     };
                     J r;put(r,"id",id);put(r,"action",action);put(r,"ok",true);put(r,"data",J());write(encode(r));continue;

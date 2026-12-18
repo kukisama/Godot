@@ -146,7 +146,7 @@ func _failure(id: String, action: String, code: String) -> void:
 
 func _safe_diagnostic(raw: Dictionary) -> String:
     var diag: Variant = raw.get("diagnostic")
-    if not diag is Dictionary or not raw.get("code") in ["AUTH_NATIVE_FAILED", "WAM_PROVIDER_MISSING", "WAM_WINDOW_REQUIRED", "HELPER_BOOT_FAILED"]:
+    if not diag is Dictionary or not raw.get("code") in ["AUTH_NATIVE_FAILED", "TENANT_UNAVAILABLE", "WAM_PROVIDER_MISSING", "WAM_WINDOW_REQUIRED", "HELPER_BOOT_FAILED"]:
         return ""
     if not diag.get("stage") in ["winrt_init", "wam_factory", "find_provider", "create_request", "parent_window", "request_token", "silent_token", "validate_response", "find_account", "sign_out", "invalidate_cache", "helper_boot"]:
         return ""
@@ -168,6 +168,10 @@ func _safe_diagnostic(raw: Dictionary) -> String:
         hint = "本账户的 Entra broker provider 不可用；先检查组件状态，不自动安装。"
     elif raw.code == "WAM_WINDOW_REQUIRED":
         hint = "父窗口校验失败，未发起 WAM 请求。"
+    elif raw.code == "TENANT_UNAVAILABLE":
+        hint = "AADSTS5000224：微软报告目标目录或资源不可用。请联系目录管理员或微软支持；若应用支持多租户，可用组织入口选择其他可用目录的账户。"
+    elif raw.code == "AUTH_NATIVE_FAILED" and int(diag.get("provider_error", 0)) == 0xCAA20004:
+        hint = "微软未完成授权。请核对已保存的 ClientId 和初始目录。多租户应用可试用组织入口；单租户请向管理员确认目录状态。"
     return hint + " " + detail
 
 

@@ -19,7 +19,7 @@ const MENUS: Dictionary = {
 	"lyra": ["road_story", "satchel", "storm", "goodbye"],
 }
 const SECTIONS: Array[String] = [
-	"artwork", "scene_and_camera", "keyboard_and_animation", "collisions",
+	"artwork", "scene_and_views", "keyboard_and_animation", "collisions",
 	"mouse_navigation", "proximity_and_close", "menus_and_routing", "text_and_busy",
 	"shutdown_preview", "modals", "session_isolation",
 ]
@@ -80,7 +80,7 @@ func _run() -> void:
 	game.dialogue.port.response_ready.connect(_on_response)
 	game.ui.choice_selected.connect(_on_choice)
 	_step(0.0)
-	_test_scene_and_camera()
+	await _test_scene_and_views()
 	_test_keyboard_and_animation()
 	_test_collisions()
 	await _test_mouse_navigation()
@@ -117,14 +117,16 @@ func _test_artwork() -> void:
 			expected.append("res://assets/sprites/traveler_%s_%d.png" % [direction, index])
 	for prop: String in ["books", "candles", "crest", "crystal", "ivy", "lantern", "noticeboard", "sparkle"]:
 		expected.append("res://assets/sprites/%s.png" % prop)
+	for id: String in IDS + ["traveler", "sections"]:
+		expected.append("res://assets/diorama/%s.png" % id)
 	var actual: Array[String] = []
-	for directory: String in ["res://assets/world", "res://assets/ui", "res://assets/sprites"]:
+	for directory: String in ["res://assets/world", "res://assets/ui", "res://assets/sprites", "res://assets/diorama"]:
 		for filename: String in DirAccess.get_files_at(directory):
 			if filename.ends_with(".png"):
 				actual.append(directory.path_join(filename))
 	expected.sort()
 	actual.sort()
-	_equal(actual.size(), 259, "exactly 259 production PNGs, excluding source sheets")
+	_equal(actual.size(), 266, "production PNGs including the slice atlases, excluding source sheets")
 	_equal(actual, expected, "production PNG manifest")
 	for path: String in expected:
 		var texture: Texture2D = load(path) as Texture2D
@@ -138,12 +140,12 @@ func _test_artwork() -> void:
 			"OK and nonempty CPU image", {"error": decode_error, "size": image.get_size()}):
 			_check(image.get_used_rect().has_area(), "PNG contains opaque artwork " + path,
 				"nonempty used rect", image.get_used_rect())
-	print("GAME_RENDERING: SKIPPED -- headless has no rendered-frame/screenshot validation; 259 CPU PNGs and UI rects only")
+	print("GAME_RENDERING: SKIPPED -- headless has no rendered-frame/screenshot validation; %d CPU PNGs and UI rects only" % actual.size())
 	_end()
 
 
-func _test_scene_and_camera() -> void:
-	_begin("scene_and_camera")
+func _test_scene_and_views() -> void:
+	_begin("scene_and_views")
 	_equal(DisplayServer.get_name(), "headless", "headless execution, no GUI")
 	_equal(root.size, VIEW_SIZE, "root window size")
 	_near_vector(root.get_visible_rect().size, Vector2(VIEW_SIZE), 0.01, "logical viewport size")
@@ -174,21 +176,53 @@ func _test_scene_and_camera() -> void:
 		_equal(actor.sprite.texture.resource_path, "res://assets/sprites/%s_1.png" % id, id + " idle second texture")
 		actor._process(2.2)
 		_equal(actor.current_frame, 0, id + " idle animation wraps")
-		_near_vector(game.camera.unproject_position(actor.global_position), actor.ground_position, 0.1,
-			id + " camera screen == ground coordinate")
+		_near_vector(actor.global_position, actor.ground_position, 0.1, id + " painted view uses floor pixels")
 		_near_vector(game.ui.world_labels[id].get_global_rect().position,
 			actor.ground_position + Vector2(-110, -210), 0.1, id + " label follows camera feet")
 	_equal(game.floor_image.texture.resource_path, "res://assets/world/inn_hall_night.png", "actual initial night artwork binding")
-	for point: Vector2 in [GameScript.SPAWN, Vector2(400, 650), Vector2(1200, 670), Vector2(825, 440)]:
-		var screen: Vector2 = game.camera.unproject_position(ActorScript.ground_to_world(point))
-		_near_vector(screen, point, 0.1, "screen_ground forward " + str(point))
-		var intersection: Variant = Plane(Vector3.UP, 0.0).intersects_ray(
-			game.camera.project_ray_origin(screen), game.camera.project_ray_normal(screen))
-		if _check(intersection is Vector3, "screen_ground ray intersects floor", "Vector3", intersection):
-			var world: Vector3 = intersection
-			var recovered := Vector2(world.x * 100.0 + 800.0, world.z * 100.0 * 0.70710678 + 500.0)
-			_near_vector(recovered, point, 0.1, "screen_ground inverse " + str(point))
 	_assert_layout("initial HUD and hidden panels")
+	await _click_control(game.ui.view_button, "pixel view switch")
+	_equal(game.isometric and game.diorama.is_visible_in_tree() and not game.painting.visible, true, "switch replaces the painted backdrop")
+	_equal(root.disable_3d, true, "both views run with 3D disabled")
+	_assert_layout("compact pixel-view tags")
+	for actor: ActorScript in game.npcs.values() + [game.player]:
+		_equal(actor.doll.is_visible_in_tree() and not actor.sprite.visible, true, actor.actor_id + " uses a stack instead of the flat pose")
+		_equal(actor.doll.atlas.resource_path, "res://assets/diorama/%s.png" % actor.actor_id, actor.actor_id + " has a dedicated section atlas")
+	for id: String in IDS:
+		var actor: ActorScript = game.npcs[id]
+		_near_vector(game.screen_to_floor * actor.global_position, Catalog.get_npc(id).position, 0.01, id + " projected feet round trip")
+		_equal(game.npc_at_screen(actor.global_position + Vector2.UP * 52), id, id + " projected body hit")
+		_equal(game.npc_at_screen(game.ui.world_labels[id].get_global_rect().get_center()), id, id + " compact name hit")
+	var feet := game.player.global_position
+	_physical_key(KEY_W, true)
+	_step(DT)
+	_physical_key(KEY_W, false)
+	_near_vector((game.player.global_position - feet).normalized(), Vector2.UP, 0.001, "W walks up the screen, not along the rug")
+	_equal(game.player.facing, "up", "sprite faces projected motion")
+	var target := Vector2(680, 710)
+	_click_at(game.player.projection * target)
+	_near_vector(game.destination, target, 0.01, "projected floor click reaches navigation")
+	_walk_route("pixel floor click")
+	_near_vector(game.player.ground_position, target, 2.0, "arrives on the selected plank")
+	_click_at(game.ui.world_labels["mira"].get_global_rect().get_center())
+	_step(DT)
+	var route := game.route.duplicate()
+	var position := game.player.ground_position
+	_tap(KEY_V)
+	_near_vector(game.player.global_position, position, 0.01, "flat view restores ground pixels mid-walk")
+	_equal(game.pending_npc, "mira", "switch preserves selected guest")
+	_equal(game.route, route, "switch does not replan or cancel path")
+	_tap(KEY_V)
+	_walk_route("pixel name approach")
+	_equal(game.dialogue.npc_id, "mira", "guest approach completes after two view switches")
+	_equal(game.ui.doll_portrait.atlas, game.npcs["mira"].doll.atlas, "dialogue stacks the selected resident's portrait")
+	_equal(game.ui.portrait.texture, null, "flat portrait is not visible behind a stacked portrait")
+	_tap(KEY_V)
+	_equal(game.isometric, true, "dialogue blocks view shortcut")
+	_tap(KEY_ESCAPE)
+	_tap(KEY_V)
+	_fixture(GameScript.SPAWN)
+	_assert_layout("restored original HUD")
 	_end()
 
 
@@ -344,7 +378,7 @@ func _test_mouse_navigation() -> void:
 		for hit: String in ["sprite", "label"]:
 			_fixture(GameScript.SPAWN)
 			await _settle()
-			var feet: Vector2 = game.camera.unproject_position(game.npcs[id].global_position)
+			var feet: Vector2 = game.npcs[id].global_position
 			var point: Vector2 = feet + Vector2(0, -70 if hit == "sprite" else -180)
 			_click_at(point)
 			_equal(game.pending_npc, id, "%s %s click selects pending NPC" % [id, hit])
@@ -364,7 +398,7 @@ func _test_mouse_navigation() -> void:
 			_assert_layout(id + " mouse arrival " + hit)
 	_fixture(GameScript.SPAWN)
 	await _settle()
-	_click_at(game.camera.unproject_position(game.npcs["mira"].global_position) + Vector2(0, -70))
+	_click_at(game.npcs["mira"].global_position + Vector2(0, -70))
 	_step(DT)
 	Input.action_press("inn_left")
 	_step(DT)
@@ -485,7 +519,7 @@ func _test_text_and_busy() -> void:
 	_click_at(game.ui.input_line.get_global_rect().get_center())
 	_equal(game.ui.input_line.has_focus(), true, "actual LineEdit receives mouse focus")
 	var stationary: Vector2 = game.player.ground_position
-	for character: String in ["w", "a", "s", "d", "j"]:
+	for character: String in ["w", "a", "s", "d", "j", "v"]:
 		var code: int = character.to_upper().unicode_at(0)
 		_physical_key(code, true, character.unicode_at(0))
 		_step(DT)
@@ -493,8 +527,9 @@ func _test_text_and_busy() -> void:
 		_equal(game.ui.modal.visible, false, "focused " + character + " cannot open journal")
 		_physical_key(code, false)
 	await _settle()
-	_equal(game.ui.input_line.text, "wasdj", "WASD/J characters actually enter LineEdit")
-	_equal(game.ui.input_counter.text, "5 / 280", "actual text_changed updates counter")
+	_equal(game.ui.input_line.text, "wasdjv", "WASD/J/V characters actually enter LineEdit")
+	_equal(game.isometric, false, "V in a message does not switch views")
+	_equal(game.ui.input_counter.text, "6 / 280", "actual text_changed updates counter")
 	_tap(KEY_ESCAPE)
 	_assert_closed("Escape still closes focused text input")
 	await _open_near("finn")
@@ -618,7 +653,7 @@ func _test_modals() -> void:
 			_tap(code)
 		_equal(game.dialogue.is_open, false, kind + " blocks world interaction keys")
 		_click_at(Vector2(1080, 850))
-		_click_at(game.camera.unproject_position(game.npcs["mira"].global_position) + Vector2(0, -70))
+		_click_at(game.npcs["mira"].global_position + Vector2(0, -70))
 		_equal(game.route.size(), 0, kind + " blocks ground mouse click-through")
 		_equal(game.dialogue.is_open, false, kind + " blocks NPC mouse click-through")
 		var underlying: Button = _find_button(game.ui, "J  旅人手记" if kind == "guide" else "F1  旅店指南")
@@ -1217,7 +1252,7 @@ func _finish() -> void:
 		"drain_seconds": (Time.get_ticks_usec() - drain_started) / 1000000.0,
 		"passed": passed - cleanup_passed, "failed": failed - cleanup_failed,
 	}))
-	print("GAME_COVERAGE: sections=%d/%d; production_pngs=259; route_runs=%d; route_samples=%d; layout_rects=%d; requests=%d; responses=%d; actual_choice_clicks=%d" % [
+	print("GAME_COVERAGE: sections=%d/%d; production_pngs=266; route_runs=%d; route_samples=%d; layout_rects=%d; requests=%d; responses=%d; actual_choice_clicks=%d" % [
 		completed.size(), SECTIONS.size(), route_runs, route_samples, layout_rects, requests.size(), responses.size(), clicked_choices.size()])
 	print("GAME_TESTS: %d passed, %d failed" % [passed, failed])
 	quit(0 if failed == 0 else 1)

@@ -11,7 +11,9 @@ struct FakeLease:Lease {
 struct FakeIdentity:Identity {
     std::shared_ptr<FakeLease> selected=std::make_shared<FakeLease>();
     bool cache_fail=false;unsigned logouts=0,calls=0;std::function<void(Cancel const&)> on_login;
-    std::shared_ptr<Lease> login(Settings const& s,std::string const&,std::shared_ptr<Lease>,bool,HWND,Cancel const& c)override{++calls;if(on_login)on_login(c);c.check();selected->client=s.client;return selected;}
+    std::string requested_tenant;
+    bool account_picker=false;
+    std::shared_ptr<Lease> login(Settings const& s,std::string const& requested,std::shared_ptr<Lease>,bool select,HWND,Cancel const& c)override{++calls;requested_tenant=requested;account_picker=select;if(on_login)on_login(c);c.check();selected->client=s.client;return selected;}
     std::shared_ptr<Lease> restore(Settings const& s,Profile const&,Cancel const& c)override{return login(s,"",{},false,nullptr,c);}
     void logout(Profile const&,Cancel const&)override{++logouts;if(cache_fail)throw Error("LOGOUT_CACHE_FAILED");}
 };

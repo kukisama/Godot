@@ -76,8 +76,13 @@ try {
 
 $textures = @($entries | Where-Object { $_.path -like '.godot/imported/*.ctex' })
 $audio = @($entries | Where-Object { $_.path -like '.godot/imported/*.sample' })
-if ($textures.Count -ne 259 -or $audio.Count -ne 9) { throw "Unexpected embedded art/audio count: $($textures.Count)/$($audio.Count)" }
-foreach ($required in @('scripts/game.gdc', 'scripts/residents.gdc', 'scripts/npc_scenes.gdc', 'scripts/npc_catalog.gdc', 'scripts/dialogue.gdc', 'scripts/demo_provider.gdc', 'scripts/inn_ui.gdc', 'scripts/day_cycle.gdc', 'scripts/actor.gdc', 'scripts/azure_bridge.gdc')) {
+if ($textures.Count -ne 266 -or $audio.Count -ne 9) { throw "Unexpected embedded art/audio count: $($textures.Count)/$($audio.Count)" }
+foreach ($atlas in @('mira', 'oren', 'eve', 'finn', 'lyra', 'traveler', 'sections')) {
+    if (@($textures | Where-Object { $_.path -like ('.godot/imported/' + $atlas + '.png-*.ctex') }).Count -ne 1) {
+        throw "Missing sprite stack atlas: $atlas"
+    }
+}
+foreach ($required in @('scripts/game.gdc', 'scripts/residents.gdc', 'scripts/npc_scenes.gdc', 'scripts/npc_catalog.gdc', 'scripts/dialogue.gdc', 'scripts/demo_provider.gdc', 'scripts/inn_ui.gdc', 'scripts/day_cycle.gdc', 'scripts/actor.gdc', 'scripts/azure_bridge.gdc', 'scripts/pixel_doll.gdc', 'scripts/pixel_stack.gdc', 'scripts/pixel_inn.gdc')) {
     if (@($entries | Where-Object { $_.path -eq $required }).Count -ne 1) { throw "Missing gameplay script: $required" }
 }
 foreach ($phase in @('dawn', 'day', 'sunset', 'night')) {
@@ -119,4 +124,4 @@ $result = [ordered]@{
     embedded_pck = $entries
 }
 $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $root 'qa/lively-package-verification.json') -Encoding utf8
-Write-Output 'LIVELY_EXPORT_STATIC_TEST: PASS; 259 current textures, 9 original audio files, all eight-frame directions, six-file ZIP, public configuration preserved'
+Write-Output 'LIVELY_EXPORT_STATIC_TEST: PASS; 266 current textures including seven stack atlases, 9 original audio files, all eight-frame directions, six-file ZIP, public configuration preserved'

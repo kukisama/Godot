@@ -123,6 +123,8 @@
 
 ## 独立真实 Azure 接口
 
+仅当 WAM 明确返回 `AADSTS5000224` 时，桥接代码才报告 `TENANT_UNAVAILABLE`。单独的 `0xCAA20004` 仍按 `AUTH_NATIVE_FAILED` 处理；仅透传固定阶段与数值错误码，不传原始错误文本。
+
 `azure_bridge.gd : Node` 提供 `GetSettings()`、`GetContext()`（安全 JSON）、`Request(id, action, arguments_json)`，主线程信号 `Reply(json)` / `JournalChanged(json)`、异步 bootstrap 后的 `Initialized`，以及 `CancelLogin()` / `CancelConfirmation()` / `CancelQueries()`。`azure_session.gd` 管请求相关性/忙碌/上下文；`request(action, args={}, request_id="") -> String` 返回已派发 ID 或空字符串，通过 `request_finished(response)` 向原对话提供关联后的安全 DTO 和可见状态。`azure_panel.gd` 保留公开配置和登录登记簿，真实写按钮不再渲染。无任意 REST 或 token getter。下面 prepare/execute 等仅保留 native 兼容契约，不是当前玩家入口。
 
 helper 固定为 `native/StarlightAzure.exe --pipe-v2`，只接受实际父进程私有 stdin/stdout 管道，argv 不含账户/令牌。UTF-8 JSON 按换行分帧，单包及发送队列上限 1MiB，原生队列最多 64；GD 保留字节缓冲/逐字节有界写入，关联 id/action，超时及 helper 退出释放 pending，迟到回复丢弃。EOF/父进程 HANDLE 终止触发取消和 worker join；不监听 localhost。独立编译的 `pipe-fixture.exe` 才有测试后端，生产 helper 无测试开关。协议不记录原包、stderr 或异常。
@@ -132,7 +134,7 @@ helper 固定为 `native/StarlightAzure.exe --pipe-v2`，只接受实际父进�
 | action | 允许参数 | data |
 |---|---|---|
 | configure | client_id、initial_tenant | Settings；只保存公开配置，失败不改内存配置 |
-| login | browser（仅 false）、select_account、tenant（均可省略） | Context；只有显式用户操作可交互，browser=true 被拒绝 |
+| login | browser（仅 false）、select_account、tenant（均可省略） | Context；继续授权默认使用已验证的当前目录。未连接时可显式传 select_account=true、tenant=organizations 选择组织账户，不覆盖初始目录。仅用户操作可交互，browser=true 被拒绝 |
 | restore | 无 | Context；启动仅静默恢复明确原生 WebAccount.Id，绝不交互；订阅需当前目录列表验证 |
 | auto_login | enabled（必填布尔） | Context；保存下次启动偏好，关闭取消在途恢复但不注销当前账号 |
 | logout | 无 | Context；仅本应用 |

@@ -9,12 +9,14 @@ signal journal_requested
 signal fullscreen_requested
 signal audio_requested
 signal time_requested
+signal view_requested
 signal modal_closed
 signal azure_requested(npc: String)
 
 const Catalog = preload("res://scripts/npc_catalog.gd")
 const Dialogue = preload("res://scripts/dialogue.gd")
 const Scenes = preload("res://scripts/npc_scenes.gd")
+const PixelDoll = preload("res://scripts/pixel_doll.gd")
 const GOLD := Color("e5bb70")
 const CREAM := Color("f6ecd6")
 const MUTED := Color("b8c4c5")
@@ -32,9 +34,14 @@ var speech_labels: Dictionary = {}
 var chatter_lines: Dictionary = {}
 var chatter_suppressed: bool = false
 var time_button: Button
+var view_button: Button
+var isometric := false
+var _tag_names: Dictionary = {}
+var _tag_hints: Dictionary = {}
 var dialog_panel: Control
 var dialog_shade: ColorRect
 var portrait: TextureRect
+var doll_portrait: PixelDoll
 var npc_name: Label
 var npc_title: Label
 var capability_label: Label
@@ -114,6 +121,8 @@ func _build_hud() -> void:
 		var subtitle := _label(tag, "点选或靠近交谈", Rect2(4, 32, 212, 22), 14, MUTED)
 		subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		world_labels[id] = tag
+		_tag_names[id] = name_tag
+		_tag_hints[id] = subtitle
 		var bubble := _panel(self, Rect2(0, 0, 310, 76), Color(0.035, 0.085, 0.10, 0.93), npc.accent)
 		bubble.z_index = 2
 		var line := _label(bubble, "", Rect2(12, 8, 286, 56), 17, CREAM)
@@ -133,6 +142,11 @@ func _build_hud() -> void:
 	greeting.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var invitation := _label(toast, "走近一位住客，按 E 聊聊；也可以直接点击他。", Rect2(12, 49, 692, 26), 18, CREAM)
 	invitation.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	view_button = _button(self, "", Rect2(29, 939, 300, 47), func() -> void: view_requested.emit(), 19)
+	view_button.focus_mode = Control.FOCUS_NONE
+	view_button.add_theme_color_override("font_color", GOLD)
+	view_button.tooltip_text = "按 V 切换原画与 45° 像素立体视角，行走和时间不会重置。"
+	set_isometric(false)
 	var footer := _panel(self, Rect2(355, 950, 890, 36), Color(0.02, 0.05, 0.065, 0.88), Color("45524a"))
 	var hints := _label(footer, "WASD / 方向键 移动  ·  E 交谈  ·  鼠标点选行走  ·  T 光景  ·  Esc 返回", Rect2(10, 3, 870, 30), 17, CREAM)
 	hints.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -161,6 +175,9 @@ func _build_dialogue() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dialog_panel.add_child(backdrop)
 	portrait = _texture(dialog_panel, "res://assets/ui/portrait_mira.png", Rect2(26, 92, 213, 254))
+	portrait.clip_contents = true
+	doll_portrait = PixelDoll.new()
+	portrait.add_child(doll_portrait)
 	var portrait_plinth := _panel(dialog_panel, Rect2(41, 327, 183, 24), Color("192e33"), Color("695938"))
 	var plinth_text := _label(portrait_plinth, "星灯旅店 · 今夜的住客", Rect2(3, 1, 177, 22), 12, GOLD)
 	plinth_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -231,6 +248,7 @@ func _build_modal() -> void:
 
 
 func refresh() -> void:
+	view_button.disabled = model.is_open
 	dialog_panel.visible = model.is_open
 	dialog_shade.visible = model.is_open
 	progress_text.text = "认识五位住客    %d / 5" % model.visited.size()
@@ -249,11 +267,15 @@ func refresh() -> void:
 		input_counter.text = "0 / 280"
 		_displayed_npc = model.npc_id
 	var portrait_path: String = "res://assets/ui/portrait_%s.png" % model.npc_id
+	var expression := "smile"
 	if model.npc_id == "lyra":
-		var expression: String = {"root": "smile", "road_story": "laugh", "satchel": "determined", "storm": "concern"}.get(model.page, "neutral")
+		expression = {"root": "smile", "road_story": "laugh", "satchel": "determined", "storm": "concern"}.get(model.page, "neutral")
 		portrait_path = "res://assets/ui/lyra_%s.png" % expression
 	if portrait_path != _displayed_portrait:
-		portrait.texture = load(portrait_path)
+		doll_portrait.visible = isometric
+		portrait.texture = null if isometric else load(portrait_path)
+		if isometric:
+			doll_portrait.setup(model.npc_id, true, expression)
 		_displayed_portrait = portrait_path
 	npc_name.text = "%s  ·  %s" % [npc.name, npc.title]
 	npc_name.add_theme_color_override("font_color", npc.accent)
@@ -301,15 +323,38 @@ func refresh() -> void:
 		show_journal()
 
 
+func set_isometric(active: bool) -> void:
+	isometric = active
+	view_button.text = "V   返回 2D · 原画大厅" if active else "V   切换 3D · 像素斜景"
+	if active:
+		toast.hide()
+	for id: String in world_labels:
+		var npc: Dictionary = Catalog.get_npc(id)
+		var title: Label = _tag_names[id]
+		title.text = npc.name if active else "%s · %s" % [npc.name, npc.title]
+		title.position.y = 1 if active else 5
+		title.size.x = 68 if active else 212
+		title.add_theme_font_size_override("font_size", 16 if active else 19)
+		_tag_hints[id].visible = not active
+		world_labels[id].size = Vector2(76, 29) if active else Vector2(220, 61)
+
+
 func update_world_tags(points: Dictionary, nearest: String) -> void:
+	var occupied: Array[Rect2] = []
 	for id: String in world_labels:
 		var tag: Panel = world_labels[id]
 		var feet: Vector2 = points[id]
-		tag.position = feet + Vector2(-110.0, -210.0)
+		tag.position = feet + (Vector2(-38, -146) if isometric else Vector2(-110, -210))
 		tag.modulate.a = 1.0 if nearest == id else 0.83
 		tag.visible = not modal.visible and (not model.is_open or model.npc_id == id)
+		if isometric and tag.visible:
+			for other: Rect2 in occupied:
+				if other.intersects(tag.get_rect()):
+					tag.position.y = other.position.y - tag.size.y - 3.0
+			occupied.append(tag.get_rect())
+			occupied.sort_custom(func(a: Rect2, b: Rect2) -> bool: return a.position.y > b.position.y)
 		var bubble: Panel = speech_bubbles[id]
-		bubble.position = Vector2(clampf(feet.x - 155.0, 16.0, 1274.0), clampf(feet.y - 296.0, 92.0, 838.0))
+		bubble.position = Vector2(clampf(feet.x - 155.0, 16.0, 1274.0), clampf(tag.position.y - 86.0, 12.0 if isometric else 92.0, 838.0))
 		var ttl: float = float(chatter_lines[id].ttl)
 		bubble.modulate.a = clampf(ttl / 0.2, 0.0, 1.0)
 		bubble.visible = ttl > 0.0 and not model.is_open and not modal.visible and not chatter_suppressed and not toast.visible
@@ -342,7 +387,7 @@ func set_time_of_day(value: String) -> void:
 func show_guide() -> void:
 	modal_kind = "guide"
 	modal_title.text = "旅店指南"
-	modal_body.text = "在星灯下，自由走走\n\nWASD / 方向键：移动。Shift：走快一点。\n鼠标点地面：绕开家具走过去；点住客：走近后自动交谈。\nE / Enter：与最近的住客交谈。1–4：选择当前话题。\nEsc：关闭手记或对话。J：查看手记。F11：切换全屏。\n\n米拉 · 旅店主人——旅店向导与小故事。\n奥伦 · 云务管家——示例虚拟机清单与关机流程预览。\n伊芙 · 星术鉴定师——示例资源属性与标签。\n菲恩 · 吟游诗人——故事、API 讲解与自由输入。\n\n本版仅预留能力接口，所有回复都在本机生成。\n没有连接 AI / Azure，也不会执行任何真实操作。"
+	modal_body.text = "在星灯下，自由走走\n\nV / 左下角按钮：原画大厅与 45° 像素斜景随时切换。\nWASD / 方向键：按屏幕方向移动。Shift：走快一点。\n鼠标点地面：绕开家具走过去；点住客：走近后自动交谈。\nE / Enter：与最近的住客交谈。1–4：选择当前话题。\nEsc：关闭手记或对话。J：查看手记。F11：切换全屏。\n\n米拉 · 旅店主人——旅店向导与小故事。\n奥伦 · 云务管家——示例虚拟机清单与关机流程预览。\n伊芙 · 星术鉴定师——示例资源属性与标签。\n菲恩 · 吟游诗人——故事、API 讲解与自由输入。\n\n本版仅预留能力接口，所有回复都在本机生成。\n没有连接 AI / Azure，也不会执行任何真实操作。"
 	modal_body.scroll_to_line(0)
 	modal_body.text = modal_body.text.replace("本版仅预留能力接口，所有回复都在本机生成。\n没有连接 AI / Azure，也不会执行任何真实操作。", "未登录时，五位住客都有完整离线话题，菲恩自由输入是本地模板、未接 AI。\n右上角 Azure 登记簿用于公开配置和 WAM 登录。登录后原有四位云端话题住客分工不变：米拉查询目录并明确选择订阅；奥伦查询并选择真实 VM；伊芙读取同一 VM 属性和标签；菲恩查询真实资源组。莱拉始终只讲本地旅途故事。返回在原对话框显示，可翻页和取消。\n真实模式没有自由聊天，也没有启动/停止按钮。详见 AAD_SETUP.md。")
 	modal_body.text += "\n\n声音默认开启。M：一键静音 / 恢复；输入文字时不会触发。\n木地板脚步、炉火、回信铃与鲁特琴短句均为原创合成。"
@@ -439,10 +484,10 @@ func _label(parent: Node, value: String, rect: Rect2, font_size: int, color: Col
 
 func _texture(parent: Node, path: String, rect: Rect2) -> TextureRect:
 	var image := TextureRect.new()
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.texture = load(path)
 	image.position = rect.position
 	image.size = rect.size
-	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	image.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	image.mouse_filter = Control.MOUSE_FILTER_IGNORE

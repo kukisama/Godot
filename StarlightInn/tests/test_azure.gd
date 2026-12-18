@@ -210,6 +210,28 @@ func _run() -> void:
 	session.request("vms")
 	check(fake.calls.size() == before and "登录" in session.message, "unconnected real list not demo fallback")
 	check_registration_read_only()
+	var picker := "用组织入口登录（多租户）"
+	check(find_button(panel, picker) == null, "do not duplicate the default organizations login")
+	panel.client_edit.text = FakeBridge.SUB
+	panel.tenant_edit.text = FakeBridge.TENANT
+	await click(find_button(panel, "保存公开应用配置"))
+	var saved: Dictionary = session.settings.duplicate(true)
+	fake.hold = true
+	before = fake.calls.size()
+	await click(find_button(panel, "登录 / 继续授权（WAM 首选）"))
+	fake.complete(false, "TENANT_UNAVAILABLE")
+	await settle()
+	check(fake.calls.size() == before + 1 and not session.connected(), "tenant failure never triggers an automatic second login")
+	panel.client_edit.text = FakeBridge.TENANT
+	await click(find_button(panel, picker))
+	check(fake.calls.size() == before + 1 and "未保存" in session.message, "picker rejects a changed unsaved app")
+	panel.client_edit.text = FakeBridge.SUB
+	await click(find_button(panel, picker))
+	check(fake.calls.back().action == "login" and fake.calls.back().args == {"browser": false, "select_account": true, "tenant": "organizations"}, "explicit recovery picks an account through WAM")
+	fake.complete()
+	await settle()
+	check(session.connected() and session.settings == saved and fake.settings == saved, "organization login does not overwrite the saved app and tenant")
+	check(find_button(panel, picker) == null and session.context.subscription_id.is_empty(), "recovery ends after login; no subscription auto-selected")
 	check(fake.writes == 0, "entire registration flow performs zero VM writes")
 	for request: Dictionary in fake.calls:
 		check(request.action in ["restore", "auto_login", "configure", "login", "logout", "tenants", "subscriptions", "select_subscription"], "registration dispatches only configuration/authentication/directory/subscription: " + request.action)
